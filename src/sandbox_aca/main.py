@@ -1,12 +1,15 @@
 import sandbox_aca.telemetry  # noqa: F401  (must be imported before FastAPI)
 
+import asyncio
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from azure.core.exceptions import AzureError
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -23,6 +26,7 @@ from sandbox_aca.workflow import (
     AgentRunResult,
     AgentWorkflowError,
     run_agent_workflow,
+    sweep_stale_sandboxes_forever,
 )
 
 logger = logging.getLogger(__name__)
@@ -34,7 +38,49 @@ if not session_secret:
         raise RuntimeError("Set SESSION_SECRET, or AUTH_DISABLED=true for local development.")
     session_secret = "local-development-only"
 
-app = FastAPI(title="Sandbox ACA Agent Demo")
+STATIC_DIR = Path(__file__).parent / "static"
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+        "base-uri 'none'; form-action 'self'"
+    ),
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Safety net: delete sandboxes left behind by crashed or failed runs.
+    sweeper = None
+    if os.getenv("AZURE_SANDBOX_GROUP"):
+        sweeper = asyncio.create_task(sweep_stale_sandboxes_forever())
+    yield
+    if sweeper:
+        sweeper.cancel()
+
+
+# API docs are disabled so the schema is not public.
+app = FastAPI(
+    title="Sandbox ACA Agent Demo",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    lifespan=lifespan,
+)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.update(SECURITY_HEADERS)
+    return response
+
+
 app.add_middleware(
     SessionMiddleware,
     secret_key=session_secret,
@@ -43,7 +89,8 @@ app.add_middleware(
     max_age=8 * 3600,
 )
 app.include_router(auth_router)
-INDEX_FILE = Path(__file__).parent / "static" / "index.html"
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+INDEX_FILE = STATIC_DIR / "index.html"
 
 
 class AgentRunRequest(BaseModel):

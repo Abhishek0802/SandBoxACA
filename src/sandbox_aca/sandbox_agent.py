@@ -11,9 +11,13 @@ import urllib.error
 import urllib.request
 
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+MAX_TOTAL_TOKENS = 8000  # budget for the whole run (all agent calls)
+usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
 
 def chat(model: str, system: str, user: str, *, json_mode: bool = False) -> str:
+    if usage["total_tokens"] >= MAX_TOTAL_TOKENS:
+        raise SystemExit(f"Token budget of {MAX_TOTAL_TOKENS} exceeded.")
     body = {
         "model": model,
         "temperature": 0.2,
@@ -37,6 +41,8 @@ def chat(model: str, system: str, user: str, *, json_mode: bool = False) -> str:
     except urllib.error.HTTPError as exc:
         raise SystemExit(f"OpenAI returned HTTP {exc.code}.") from exc
 
+    for key in usage:
+        usage[key] += payload.get("usage", {}).get(key, 0)
     content = payload["choices"][0]["message"]["content"]
     if not content:
         raise SystemExit("OpenAI returned an empty response.")
@@ -79,7 +85,9 @@ def main() -> None:
         json.dumps({"task": task, "results": results}),
     )
 
-    print(json.dumps({"plan": plan, "results": results, "review": review}))
+    print(
+        json.dumps({"plan": plan, "results": results, "review": review, "usage": usage})
+    )
 
 
 if __name__ == "__main__":

@@ -4,17 +4,38 @@ A FastAPI web app on Azure Container Apps that runs a Planner → Worker →
 Reviewer agent **inside an Azure Container Apps Sandbox**. Users sign in with
 Microsoft Entra ID.
 
-## How the OpenAI key is protected
+## Security controls
 
-The key is stored once in the **Sandbox Group secret store**. Nothing else
-holds it:
-
-- The web app has no OpenAI key and does not call OpenAI.
-- Its managed identity has a custom role that can create, run, and delete
-  sandboxes but **cannot read Sandbox Group secrets**.
+**OpenAI key**
+- Stored once in the **Sandbox Group secret store**. The web app has no key and
+  does not call OpenAI; its managed identity has a custom role that can run
+  sandboxes but **cannot read secrets**.
 - Each sandbox denies all outbound traffic except `api.openai.com`. The egress
-  proxy adds the `Authorization` header from the secret on the way out, so code
-  inside the sandbox never sees the key.
+  proxy adds the `Authorization` header **only to `POST /v1/chat/completions`**;
+  other OpenAI APIs (files, fine-tuning, models) receive no key.
+
+**Sandbox**
+- A new sandbox per run, deleted afterwards; a background sweep deletes any
+  sandbox labelled `app=sandbox-aca` older than 10 minutes.
+- The agent runs as `nobody` (not root), with 0.5 CPU, 1 GiB memory, a
+  90-second limit, and an 8,000-token budget per run.
+- Nothing is mounted; only `agent.py` and `task.json` are uploaded.
+
+**Web app**
+- Microsoft Entra sign-in; **assignment required**, so only users assigned to
+  the `sandbox-aca-web` enterprise app can sign in.
+- Per-user limits: one run at a time and `DAILY_RUNS_PER_USER` (default 20)
+  runs per day; at most 3 runs at once overall.
+- API docs (`/docs`, `/openapi.json`) disabled; strict Content-Security-Policy,
+  HSTS, and frame blocking.
+- One `agent_run` audit record per run, including user and token usage.
+
+**Recommended on the OpenAI side:** use a project key with *Restricted*
+permissions (chat completions only), allow only the model you use, and set a
+budget alert.
+
+To give someone access: Entra admin center → Enterprise applications →
+`sandbox-aca-web` → Users and groups → Add user/group.
 
 ```
 Browser ──sign-in──▶ Web app (no key)

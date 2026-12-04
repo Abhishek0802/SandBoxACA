@@ -44,6 +44,16 @@ class SignedOutTests(unittest.TestCase):
         self.assertEqual(response.status_code, 307)
         self.assertEqual(response.headers["location"], "/login")
 
+    def test_api_docs_are_disabled(self) -> None:
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+
+    def test_security_headers(self) -> None:
+        headers = self.client.get("/health").headers
+        self.assertIn("script-src 'self'", headers["content-security-policy"])
+        self.assertEqual(headers["x-frame-options"], "DENY")
+        self.assertIn("max-age", headers["strict-transport-security"])
+
     def test_api_requires_sign_in(self) -> None:
         with patch("sandbox_aca.main.run_agent_workflow", new_callable=AsyncMock) as run:
             response = self.client.post("/api/agents/run", json={"task": "Summarize a project."})

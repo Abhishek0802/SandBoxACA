@@ -30,7 +30,7 @@ test = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-sandbox_aca = ["static/*.html"]
+sandbox_aca = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

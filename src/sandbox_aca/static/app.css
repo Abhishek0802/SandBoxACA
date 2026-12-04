@@ -1,0 +1,31 @@
+body {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+  font-family: system-ui, sans-serif;
+  background: #f5f7fb;
+  color: #172033;
+}
+textarea, pre {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #c8d0df;
+  border-radius: 8px;
+  font: 0.95rem/1.5 ui-monospace, Menlo, monospace;
+  background: white;
+  white-space: pre-wrap;
+}
+textarea { min-height: 120px; resize: vertical; }
+button {
+  margin-top: 0.75rem;
+  padding: 0.6rem 1rem;
+  border: 0;
+  border-radius: 7px;
+  background: #0759c7;
+  color: white;
+  font: inherit;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.6; cursor: wait; }
+.muted { color: #536078; }
