@@ -1,0 +1,11 @@
+.env
+.env.*
+.azure/
+*.egg-info/
+.venv/
+infra/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.git/
+tests/
