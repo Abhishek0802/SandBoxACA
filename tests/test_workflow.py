@@ -118,6 +118,17 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry["sandbox_id"], "sandbox-1")
         self.assertEqual(entry["steps"], 1)
         self.assertEqual(entry["tokens_total"], 15)
+        self.assertIn("sandbox_seconds", entry)
+        # 10 input + 5 output tokens at the default OpenAI prices.
+        self.assertAlmostEqual(entry["openai_usd"], (10 * 0.40 + 5 * 1.60) / 1e6, places=6)
+        self.assertAlmostEqual(entry["cost_usd"], entry["openai_usd"] + entry["sandbox_usd"], places=6)
+
+    async def test_cost_formula(self) -> None:
+        cost = workflow._cost(
+            {"tokens_prompt": 1_000_000, "tokens_completion": 1_000_000, "sandbox_seconds": 100}
+        )
+        self.assertAlmostEqual(cost["openai_usd"], 0.40 + 1.60)
+        self.assertAlmostEqual(cost["sandbox_usd"], 100 * (0.5 * 0.000024 + 1 * 0.000003))
 
     async def test_logs_failure_with_detail(self) -> None:
         with self.assertLogs("sandbox_aca.workflow", "INFO") as logs:

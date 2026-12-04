@@ -44,6 +44,21 @@ DAILY_RUNS_PER_USER = int(os.getenv("DAILY_RUNS_PER_USER", "20"))
 RUN_TIMEOUT_SECONDS = 90
 STALE_SANDBOX_MINUTES = 10
 SANDBOX_LABEL = {"app": "sandbox-aca"}
+SANDBOX_CPU_CORES = 0.5
+SANDBOX_MEMORY_GIB = 1.0
+
+
+def _price(name: str, default: str) -> float:
+    return float(os.getenv(name, default))
+
+
+# Prices for the per-run cost estimate (USD). Override with app settings when
+# rates change. The sandbox defaults are Container Apps consumption rates used
+# as an estimate; confirm sandbox rates in Azure Cost Management.
+OPENAI_INPUT_USD_PER_M = _price("OPENAI_INPUT_USD_PER_M", "0.40")
+OPENAI_OUTPUT_USD_PER_M = _price("OPENAI_OUTPUT_USD_PER_M", "1.60")
+SANDBOX_VCPU_USD_PER_S = _price("SANDBOX_VCPU_USD_PER_S", "0.000024")
+SANDBOX_GIB_USD_PER_S = _price("SANDBOX_GIB_USD_PER_S", "0.000003")
 OPENAI_HOST = "api.openai.com"
 OPENAI_PATH = "/v1/chat/completions"
 OPENAI_SECRET_ID = "openai"
@@ -182,6 +197,7 @@ async def run_agent_workflow(task: str, user: str = "anonymous") -> AgentRunResu
     finally:
         if reserved:
             _active_users.discard(user)
+        run.update(_cost(run))
         run["outcome"] = outcome
         run["duration_s"] = round(time.monotonic() - started, 1)
         # extra= fields become filterable customDimensions in Application Insights.
@@ -192,14 +208,32 @@ async def run_agent_workflow(task: str, user: str = "anonymous") -> AgentRunResu
         )
 
 
+def _cost(run: dict) -> dict:
+    """Estimated USD cost of a run: OpenAI tokens plus sandbox lifetime."""
+    openai_usd = (
+        run.get("tokens_prompt", 0) * OPENAI_INPUT_USD_PER_M
+        + run.get("tokens_completion", 0) * OPENAI_OUTPUT_USD_PER_M
+    ) / 1_000_000
+    sandbox_usd = run.get("sandbox_seconds", 0) * (
+        SANDBOX_CPU_CORES * SANDBOX_VCPU_USD_PER_S
+        + SANDBOX_MEMORY_GIB * SANDBOX_GIB_USD_PER_S
+    )
+    return {
+        "openai_usd": round(openai_usd, 6),
+        "sandbox_usd": round(sandbox_usd, 6),
+        "cost_usd": round(openai_usd + sandbox_usd, 6),
+    }
+
+
 async def _run_in_sandbox(task: str, run: dict) -> AgentRunResult:
     model = _setting("OPENAI_MODEL", "gpt-4.1-mini")
 
     async with _group_client() as client:
+        created_at = time.monotonic()
         poller = await client.begin_create_sandbox(
             disk="python-3.12",
-            cpu="500m",
-            memory="1Gi",
+            cpu=f"{int(SANDBOX_CPU_CORES * 1000)}m",
+            memory=f"{int(SANDBOX_MEMORY_GIB)}Gi",
             auto_suspend_seconds=60,
             egress_policy=egress_policy(),
             labels={**SANDBOX_LABEL, "run": run["run_id"]},
@@ -229,6 +263,8 @@ async def _run_in_sandbox(task: str, run: dict) -> AgentRunResult:
                 await sandbox.delete()
             except Exception:
                 logger.exception("Could not delete sandbox %s", sandbox.sandbox_id)
+            # Billed lifetime: from the create request until deletion.
+            run["sandbox_seconds"] = round(time.monotonic() - created_at, 1)
 
     if execution.exit_code != 0:
         run["detail"] = (execution.stderr or "").strip()[-300:]
