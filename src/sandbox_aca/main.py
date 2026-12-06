@@ -20,9 +20,11 @@ from sandbox_aca.auth import (
     require_user,
     router as auth_router,
 )
+from sandbox_aca.agents import AGENTS, DEFAULT_AGENT, AgentName
 from sandbox_aca.workflow import (
     AgentBusyError,
     AgentConfigurationError,
+    AgentInputError,
     AgentRunResult,
     AgentWorkflowError,
     run_agent_workflow,
@@ -95,6 +97,10 @@ INDEX_FILE = STATIC_DIR / "index.html"
 
 class AgentRunRequest(BaseModel):
     task: str = Field(min_length=10, max_length=2000)
+    agent: AgentName = DEFAULT_AGENT
+    # Optional input such as text to summarize or CSV data; each agent has its
+    # own, smaller limit (agents.py), checked before any sandbox is created.
+    data: str | None = Field(default=None, max_length=200_000)
 
 
 @app.get("/", include_in_schema=False)
@@ -109,14 +115,25 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/agents")
+async def list_agents(user: dict = Depends(require_user)) -> list[dict]:
+    """Each agent's tier, sandbox sizes, limits, and security policy."""
+    return [profile.public() for profile in AGENTS.values()]
+
+
 @app.post("/api/agents/run", response_model=AgentRunResult)
 async def run_agents(
     request: AgentRunRequest, user: dict = Depends(require_user)
 ) -> AgentRunResult:
     try:
         return await run_agent_workflow(
-            request.task, user=user.get("email") or user.get("name", "unknown")
+            request.task,
+            user=user.get("email") or user.get("name", "unknown"),
+            agent=request.agent,
+            data=request.data,
         )
+    except AgentInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except AgentBusyError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     except AgentConfigurationError as exc:
