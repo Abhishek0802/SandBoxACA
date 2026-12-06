@@ -86,6 +86,7 @@ src/sandbox_aca/workflow.py       Creates sandboxes and egress policies, runs th
 src/sandbox_aca/sandbox_agent.py  Agent modes; runs inside the sandbox (stdlib only)
 scripts/set_openai_secret.py      One-time: store the OpenAI key in the Sandbox Group
 infra/main.bicep                  Azure resources
+monitoring/agent_runs.kql         Application Insights queries for agent runs
 ```
 
 ## Set or rotate the OpenAI key
@@ -163,6 +164,10 @@ traces
 ```
 
 Telemetry can take a few minutes to appear.
+
+More queries are in `monitoring/agent_runs.kql`: run history, a summary per
+agent, the sandbox size each agent ran with, time and cost per sandbox, and
+failures. Paste one query at a time into Logs.
 
 ## Test
 

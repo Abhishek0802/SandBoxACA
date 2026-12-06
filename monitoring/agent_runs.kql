@@ -1,0 +1,98 @@
+// Monitoring queries for the sandbox agents.
+// Run in Application Insights (sandbox-aca-web-insights) -> Logs.
+// Each run writes one "agent_run" trace; its fields are in customDimensions.
+// On the Log Analytics workspace (sandbox-aca-web-logs) use AppTraces,
+// TimeGenerated, and Properties instead of traces, timestamp, customDimensions.
+// Runs from before the sized-agents release have no agent or sandbox sizes.
+
+
+// 1. Run history: one row per run.
+traces
+| where timestamp > ago(7d)
+| where message startswith "agent_run "
+| extend d = customDimensions
+| project timestamp,
+          user        = tostring(d.user),
+          agent       = tostring(d.agent),
+          tier        = tostring(d.tier),
+          outcome     = tostring(d.outcome),
+          duration_s  = todouble(d.duration_s),
+          tokens      = toint(d.tokens_total),
+          code_tries  = toint(d.code_attempts),
+          cost_usd    = todouble(d.cost_usd),
+          sandbox_ids = tostring(d.sandbox_ids),
+          task        = tostring(d.task),
+          detail      = tostring(d.detail)
+| order by timestamp desc;
+
+
+// 2. Summary per agent: volume, success rate, speed, cost.
+traces
+| where timestamp > ago(7d)
+| where message startswith "agent_run "
+| extend d = customDimensions
+| extend agent = tostring(d.agent), outcome = tostring(d.outcome)
+| summarize runs        = count(),
+            succeeded   = countif(outcome == "success"),
+            failed      = countif(outcome == "failed"),
+            busy        = countif(outcome == "busy"),
+            rejected    = countif(outcome == "rejected"),
+            p50_s       = percentile(todouble(d.duration_s), 50),
+            p95_s       = percentile(todouble(d.duration_s), 95),
+            avg_tokens  = avg(toint(d.tokens_total)),
+            openai_usd  = sum(todouble(d.openai_usd)),
+            sandbox_usd = sum(todouble(d.sandbox_usd)),
+            total_usd   = sum(todouble(d.cost_usd))
+            by agent
+| extend success_pct = round(100.0 * succeeded / runs, 1)
+| order by runs desc;
+
+
+// 3. Sandbox size per agent: the CPU and memory each agent's sandboxes ran with.
+// A size change in agents.py shows as a new row with its own last_used.
+traces
+| where timestamp > ago(30d)
+| where message startswith "agent_run "
+| extend d = customDimensions
+| extend agent = tostring(d.agent), tier = tostring(d.tier),
+         sandboxes = parse_json(tostring(d.sandboxes))
+| where isnotempty(agent)
+| mv-expand sb = sandboxes
+| extend role = tostring(sb.role),
+         cpu_vcpu = todouble(sb.cpu_cores),
+         memory_gib = todouble(sb.memory_gib),
+         seconds = todouble(sb.seconds)
+| summarize runs = count(),
+            avg_seconds = round(avg(seconds), 1),
+            last_used = max(timestamp)
+            by agent, tier, role, cpu_vcpu, memory_gib
+| order by agent asc, role asc;
+
+
+// 4. Time and cost per sandbox role. Prices are the app defaults
+// (SANDBOX_VCPU_USD_PER_S, SANDBOX_GIB_USD_PER_S); edit them if overridden.
+traces
+| where timestamp > ago(7d)
+| where message startswith "agent_run "
+| extend d = customDimensions
+| extend agent = tostring(d.agent), sandboxes = parse_json(tostring(d.sandboxes))
+| mv-expand sb = sandboxes
+| extend role = tostring(sb.role), cpu = todouble(sb.cpu_cores),
+         mem_gib = todouble(sb.memory_gib), seconds = todouble(sb.seconds)
+| summarize sandboxes = count(),
+            avg_seconds = round(avg(seconds), 1),
+            max_seconds = max(seconds),
+            est_usd = round(sum(seconds * (cpu * 0.000024 + mem_gib * 0.000003)), 6)
+            by agent, role, size = strcat(cpu, " vCPU / ", mem_gib, " GiB")
+| order by agent asc, role asc;
+
+
+// 5. Failures and why.
+traces
+| where timestamp > ago(7d)
+| where message startswith "agent_run "
+| extend d = customDimensions
+| where tostring(d.outcome) != "success"
+| summarize count(), last_seen = max(timestamp), example_user = any(tostring(d.user))
+            by agent = tostring(d.agent), outcome = tostring(d.outcome), detail = tostring(d.detail)
+| order by count_ desc;
