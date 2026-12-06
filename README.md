@@ -1,8 +1,35 @@
 # Sandbox ACA Agent Demo
 
-A FastAPI web app on Azure Container Apps that runs a Planner → Worker →
-Reviewer agent **inside an Azure Container Apps Sandbox**. Users sign in with
+A FastAPI web app on Azure Container Apps that runs AI agents **inside Azure
+Container Apps Sandboxes**, each sized for its workload. Users sign in with
 Microsoft Entra ID.
+
+## Agents and sandbox sizes
+
+Defined in `src/sandbox_aca/agents.py`. Sizes are based on measurement: the
+LLM-only agents mostly wait on OpenAI (a 6-call Planner run used 0.07 s of CPU
+and 28 MB of memory), so only the agent that runs real code gets a large
+sandbox.
+
+| Agent | Tier | Sandbox(es) | Time / tokens | Run units |
+|---|---|---|---|---|
+| Summarizer (1 model call) | simple | 0.25 vCPU, 0.5 GiB, openai-only | 45 s / 5,000 | 1 |
+| Planner → Worker → Reviewer (3-6 calls) | medium | 0.5 vCPU, 1 GiB, openai-only | 90 s / 8,000 | 1 |
+| Data Analyst (writes and runs Python on CSV data) | complex | orchestrator 0.25 vCPU, 0.5 GiB, openai-only **+** executor 1 vCPU, 2 GiB, **no-network** | 240 s / 20,000 | 2 |
+
+**Security policies**
+- `openai-only`: deny all egress except `api.openai.com`; the egress proxy adds
+  the key only to `POST /v1/chat/completions`.
+- `no-network`: deny all egress, no secrets referenced. The Data Analyst's
+  model-generated code runs only here, as `nobody`, under `prlimit` (memory
+  75% of the sandbox, 64 processes, 64 open files, 10 MB per file) and a
+  60-second `timeout`, with up to 3 attempts. The web app copies the code in
+  and the clipped output (6,000 characters) out; the two sandboxes never talk
+  to each other, so generated code cannot leak data or use the OpenAI key.
+
+To change a size, edit the agent's `SandboxSpec` in `agents.py`. Check that the
+Sandbox service accepts the CPU/memory pair (0.25 vCPU / 0.5 GiB is the
+smallest Container Apps size).
 
 ## Security controls
 
@@ -17,15 +44,19 @@ Microsoft Entra ID.
 **Sandbox**
 - A new sandbox per run, deleted afterwards; a background sweep deletes any
   sandbox labelled `app=sandbox-aca` older than 10 minutes.
-- The agent runs as `nobody` (not root), with 0.5 CPU, 1 GiB memory, a
-  90-second limit, and an 8,000-token budget per run.
-- Nothing is mounted; only `agent.py` and `task.json` are uploaded.
+- Agents run as `nobody` (not root), with the CPU, memory, time, and token
+  limits of their profile (table above).
+- Nothing is mounted; only `agent.py` and `task.json` are uploaded (plus
+  `data.csv` and the generated `analysis.py` to the analyst's executor).
 
 **Web app**
 - Microsoft Entra sign-in; **assignment required**, so only users assigned to
   the `sandbox-aca-web` enterprise app can sign in.
 - Per-user limits: one run at a time and `DAILY_RUNS_PER_USER` (default 20)
-  runs per day; at most 3 runs at once overall.
+  run units per day; at most 3 units running at once overall. A Data Analyst
+  run counts as 2 units.
+- Input is checked against the chosen agent before any sandbox is created
+  (Summarizer text up to 12,000 characters, analyst CSV up to 200,000).
 - API docs (`/docs`, `/openapi.json`) disabled; strict Content-Security-Policy,
   HSTS, and frame blocking.
 - One `agent_run` audit record per run, including user and token usage.
@@ -48,10 +79,11 @@ Browser ──sign-in──▶ Web app (no key)
 ## Layout
 
 ```
-src/sandbox_aca/main.py           FastAPI app: /, /health, /api/agents/run
+src/sandbox_aca/main.py           FastAPI app: /, /health, /api/agents, /api/agents/run
+src/sandbox_aca/agents.py         Agent catalogue: sizes, limits, security policies
 src/sandbox_aca/auth.py           Entra ID sign-in (/login, /auth/callback, /logout)
-src/sandbox_aca/workflow.py       Creates the sandbox, egress policy, runs the agent
-src/sandbox_aca/sandbox_agent.py  The agent; runs inside the sandbox (stdlib only)
+src/sandbox_aca/workflow.py       Creates sandboxes and egress policies, runs the agents
+src/sandbox_aca/sandbox_agent.py  Agent modes; runs inside the sandbox (stdlib only)
 scripts/set_openai_secret.py      One-time: store the OpenAI key in the Sandbox Group
 infra/main.bicep                  Azure resources
 ```
@@ -122,6 +154,8 @@ traces
           user = tostring(customDimensions.user),
           outcome = tostring(customDimensions.outcome),
           duration_s = todouble(customDimensions.duration_s),
+          agent = tostring(customDimensions.agent),
+          cost_usd = todouble(customDimensions.cost_usd),
           sandbox_id = tostring(customDimensions.sandbox_id),
           task = tostring(customDimensions.task),
           detail = tostring(customDimensions.detail)

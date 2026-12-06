@@ -9,23 +9,33 @@
   <body>
     <h1>Sandbox Agent Demo</h1>
     <p class="muted">
-      Planner → Worker → Reviewer, all running inside an isolated Azure
-      Container Apps Sandbox that can only reach OpenAI.
-      <a href="/logout">Sign out</a>
+      Each agent runs in its own isolated Azure Container Apps Sandbox, sized
+      for its workload. <a href="/logout">Sign out</a>
     </p>
     <form id="form">
+      <fieldset id="agents">
+        <legend>Agent</legend>
+      </fieldset>
+      <section id="agent-info" class="info" aria-live="polite"></section>
+      <label for="task">Task</label>
       <textarea id="task" minlength="10" maxlength="2000" required>Plan a short checklist for reviewing a small software project.</textarea>
-      <button id="run" type="submit">Run agents</button>
+      <div id="data-field" hidden>
+        <label for="data" id="data-label">Data</label>
+        <textarea id="data" class="data"></textarea>
+      </div>
+      <button id="run" type="submit">Run agent</button>
     </form>
     <p id="status" role="status" aria-live="polite"></p>
     <section id="results" hidden>
-      <p class="muted">Sandbox: <code id="sandbox-id"></code> · Tokens used: <span id="tokens"></span></p>
-      <h3>Planner</h3>
+      <p class="muted">Sandboxes: <code id="sandbox-id"></code> · Tokens used: <span id="tokens"></span></p>
+      <h3>Plan</h3>
       <pre id="plan"></pre>
-      <h3>Worker</h3>
+      <h3>Work</h3>
       <pre id="worker"></pre>
-      <h3>Reviewer</h3>
-      <pre id="review"></pre>
+      <div id="review-section">
+        <h3 id="review-title">Review</h3>
+        <pre id="review"></pre>
+      </div>
     </section>
     <script src="/static/app.js"></script>
   </body>

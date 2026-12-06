@@ -29,3 +29,14 @@ button {
 }
 button:disabled { opacity: 0.6; cursor: wait; }
 .muted { color: #536078; }
+fieldset { border: 1px solid #c8d0df; border-radius: 8px; margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; background: white; }
+.agent-option { display: block; padding: 0.25rem 0; cursor: pointer; }
+.tier { font-size: 0.75rem; padding: 0.1rem 0.45rem; border-radius: 999px; color: white; }
+.tier-simple { background: #2e7d32; }
+.tier-medium { background: #b26a00; }
+.tier-complex { background: #b3261e; }
+.info { margin-bottom: 0.75rem; padding: 0.5rem 0.75rem; border-left: 3px solid #0759c7; background: #eef3fb; }
+.info ul { margin: 0.25rem 0 0.5rem; }
+label { display: block; margin: 0.5rem 0 0.25rem; font-weight: 600; }
+.agent-option, .info label { font-weight: normal; }
+textarea.data { min-height: 160px; }

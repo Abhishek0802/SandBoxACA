@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sandbox-aca"
 version = "0.1.0"
-description = "Web app that runs a Planner, Worker, Reviewer agent inside an Azure Container Apps Sandbox."
+description = "Web app that runs AI agents inside right-sized Azure Container Apps Sandboxes."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
